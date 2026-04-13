@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 英文口說練習助理 (完整版)</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; background-color: #f5f7fa; }
+        h1 { text-align: center; color: #2c3e50; }
+        .controls { text-align: center; margin-bottom: 20px; padding: 20px; background: white; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        select, button { padding: 10px 15px; font-size: 16px; margin: 5px; border-radius: 5px; border: 1px solid #ccc; }
+        button { cursor: pointer; background-color: #3498db; color: white; border: none; transition: 0.3s; font-weight: bold; }
+        button:hover { background-color: #2980b9; }
+        button:disabled { background-color: #95a5a6; cursor: not-allowed; }
+        
+        .question-card { background: white; padding: 30px; margin-bottom: 15px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); text-align: center; }
+        .progress { font-size: 14px; color: #7f8c8d; font-weight: bold; margin-bottom: 10px; }
+        .sentence { font-size: 24px; margin: 20px 0; font-weight: 500; color: #2c3e50; line-height: 1.5; }
+        
+        /* 按鈕樣式 */
+        .btn-listen { background-color: #f39c12; }
+        .btn-listen:hover { background-color: #d68910; }
+        .btn-speak { background-color: #27ae60; }
+        .btn-speak:hover { background-color: #2ecc71; }
+        .btn-next { background-color: #8e44ad; }
+        .btn-next:hover { background-color: #732d91; }
+        .btn-retry { background-color: #e67e22; }
+        .btn-retry:hover { background-color: #d35400; }
+        
+        .feedback { margin-top: 20px; padding: 15px; border-radius: 5px; background-color: #f8f9fa; min-height: 60px; font-size: 18px; text-align: left; }
+        .correct { color: #27ae60; font-weight: bold; }
+        .incorrect { color: #e74c3c; text-decoration: underline; }
+        .score-display { font-size: 20px; font-weight: bold; margin-bottom: 10px; text-align: center; }
+        
+        .loader { display: none; text-align: center; color: #3498db; font-weight: bold; margin: 20px 0; }
+        .hidden { display: none !important; }
+        
+        .finish-screen { text-align: center; padding: 40px; }
+        .finish-screen h2 { color: #27ae60; }
+    </style>
+</head>
+<body>
+
+    <h1>AI 英文口說練習助理</h1>
+    
+    <div class="controls" id="topControls">
+        <label for="themeSelect">選擇練習主題：</label>
+        <select id="themeSelect">
+            <option value="Travel (旅遊)">旅遊 (Travel)</option>
+            <option value="Business (商務)">商務 (Business)</option>
+            <option value="Shopping (購物)">購物 (Shopping)</option>
+            <option value="Daily Routine (日常生活)">日常生活 (Daily Routine)</option>
+            <option value="Dining (餐飲)">餐飲 (Dining)</option>
+            <option value="Health and Medical (醫療健康)">醫療健康 (Health)</option>
+            <option value="Hobbies (興趣愛好)">興趣愛好 (Hobbies)</option>
+            <option value="Technology (科技)">科技 (Technology)</option>
+            <option value="Education (教育)">教育 (Education)</option>
+            <option value="Entertainment (娛樂)">娛樂 (Entertainment)</option>
+        </select>
+        <button id="generateBtn" onclick="generateQuestions()">產生題目</button>
+    </div>
+
+    <div id="loader" class="loader">正在呼叫 AI 老師為您出題中，請稍候...</div>
+    
+    <div id="questionContainer" class="question-card hidden">
+        <div class="progress" id="progressText">第 1 題 / 共 5 題</div>
+        <div class="sentence" id="currentSentence"></div>
+        
+        <div id="actionButtons">
+            <button class="btn-listen" onclick="listenSentence()">🔊 聽示範</button>
+            <button class="btn-speak" id="speakBtn" onclick="startSpeaking()">🎤 開始念</button>
+        </div>
+
+        <div class="feedback hidden" id="feedbackArea">
+            <div class="score-display" id="scoreDisplay"></div>
+            <div id="analysisText"></div>
+        </div>
+
+        <div id="navigationButtons" class="hidden" style="margin-top: 20px;">
+            <button class="btn-retry hidden" id="retryBtn" onclick="retryQuestion()">🔄 再試一次</button>
+            <button class="btn-next" id="nextBtn" onclick="nextQuestion()">➡️ 下一題</button>
+        </div>
+    </div>
+
+    <div id="finishScreen" class="question-card finish-screen hidden">
+        <h2>🎉 恭喜完成！</h2>
+        <p>您已經完成了這個主題的所有題目！</p>
+        <button class="btn-next" onclick="resetApp()">再挑戰另一個主題</button>
+    </div>
+
+    <script>
+        // ！！！⚠️ 記得替換成您的 GAS URL ！！！
+        const GAS_URL = 'https://script.google.com/macros/s/AKfycbyMv2dkrlMy7iqhcASHqSdITgi7A00OGsZK6AqU3j3JNcfRAP5jHtOX6plvQLpd_IMG/exec';
+
+        let currentQuestions = [];
+        let currentIndex = 0;
+        
+        // 取得瀏覽器的語音辨識功能
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        async function generateQuestions() {
+            const theme = document.getElementById('themeSelect').value;
+            const loader = document.getElementById('loader');
+            const btn = document.getElementById('generateBtn');
+            const container = document.getElementById('questionContainer');
+            const finishScreen = document.getElementById('finishScreen');
+
+            finishScreen.classList.add('hidden');
+            container.classList.add('hidden');
+            loader.style.display = 'block';
+            btn.disabled = true;
+
+            try {
+                const response = await fetch(`${GAS_URL}?theme=${encodeURIComponent(theme)}`);
+                const result = await response.json();
+
+                if (result.success && result.data) {
+                    currentQuestions = result.data;
+                    currentIndex = 0;
+                    showQuestion();
+                } else {
+                    alert("產生失敗：" + result.error);
+                }
+            } catch (error) {
+                alert("網路錯誤，請檢查 GAS URL 是否正確。");
+            } finally {
+                loader.style.display = 'none';
+                btn.disabled = false;
+            }
+        }
+
+        function showQuestion() {
+            const container = document.getElementById('questionContainer');
+            document.getElementById('progressText').innerText = `第 ${currentIndex + 1} 題 / 共 ${currentQuestions.length} 題`;
+            document.getElementById('currentSentence').innerText = currentQuestions[currentIndex];
+            
+            const speakBtn = document.getElementById('speakBtn');
+            speakBtn.textContent = '🎤 開始念';
+            speakBtn.style.backgroundColor = '#27ae60';
+            speakBtn.disabled = false;
+            
+            document.getElementById('feedbackArea').classList.add('hidden');
+            document.getElementById('navigationButtons').classList.add('hidden');
+            document.getElementById('retryBtn').classList.add('hidden');
+            
+            container.classList.remove('hidden');
+        }
+
+        function listenSentence() {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(currentQuestions[currentIndex]);
+                utterance.lang = 'en-US';
+                utterance.rate = 0.85;
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        function startSpeaking() {
+            // 檢查 1：瀏覽器是否支援
+            if (!SpeechRecognition) {
+                alert("糟糕！您的瀏覽器不支援語音辨識功能。\n請使用「Google Chrome」或「Edge」瀏覽器開啟此網頁。");
+                return;
+            }
+
+            const speakBtn = document.getElementById('speakBtn');
+            const feedbackArea = document.getElementById('feedbackArea');
+            const analysisText = document.getElementById('analysisText');
+            const targetSentence = currentQuestions[currentIndex];
+            
+            try {
+                const recognition = new SpeechRecognition();
+                recognition.lang = 'en-US';
+                recognition.interimResults = false;
+                recognition.maxAlternatives = 1;
+
+                recognition.onstart = function() {
+                    speakBtn.textContent = '🛑 正在聆聽...';
+                    speakBtn.style.backgroundColor = '#e74c3c';
+                    speakBtn.disabled = true;
+                    feedbackArea.classList.remove('hidden');
+                    document.getElementById('navigationButtons').classList.add('hidden');
+                    document.getElementById('scoreDisplay').innerHTML = '';
+                    analysisText.innerHTML = "請對著麥克風念出上方的句子...";
+                };
+
+                recognition.onresult = function(event) {
+                    const spokenText = event.results[0][0].transcript;
+                    evaluatePronunciation(targetSentence, spokenText);
+                };
+
+                recognition.onerror = function(event) {
+                    // 檢查 2：發生錯誤時顯示原因
+                    let errorMsg = "辨識失敗，請再試一次。";
+                    if(event.error === 'not-allowed') {
+                        errorMsg = "麥克風權限被拒絕！請允許網頁使用您的麥克風。";
+                    } else if (event.error === 'no-speech') {
+                        errorMsg = "沒有偵測到聲音，請靠近麥克風再試一次。";
+                    }
+                    analysisText.innerHTML = `<span style="color:red;">${errorMsg} (代碼: ${event.error})</span>`;
+                    speakBtn.textContent = '🎤 重新念一次';
+                    speakBtn.style.backgroundColor = '#27ae60';
+                    speakBtn.disabled = false;
+                };
+
+                // 啟動麥克風
+                recognition.start();
+
+            } catch (err) {
+                // 檢查 3：如果在連線啟動時直接當機
+                alert("麥克風啟動失敗！請確認網頁是否有麥克風權限，或嘗試重新整理網頁。\n錯誤訊息：" + err.message);
+                speakBtn.disabled = false;
+            }
+        }
+
+        function evaluatePronunciation(targetSentence, spokenText) {
+            const analysisText = document.getElementById('analysisText');
+            const scoreDisplay = document.getElementById('scoreDisplay');
+            const navButtons = document.getElementById('navigationButtons');
+            const retryBtn = document.getElementById('retryBtn');
+            const nextBtn = document.getElementById('nextBtn');
+            const speakBtn = document.getElementById('speakBtn');
+
+            const targetWords = targetSentence.replace(/[^\w\s]/gi, '').toLowerCase().split(/\s+/).filter(w => w);
+            const spokenWords = spokenText.replace(/[^\w\s]/gi, '').toLowerCase().split(/\s+/).filter(w => w);
+
+            let correctCount = 0;
+            let resultHtml = `你剛剛念的：<br><i>"${spokenText}"</i><br><br>系統分析：<br>`;
+            
+            const analyzedSentence = targetWords.map(word => {
+                if (spokenWords.includes(word)) {
+                    correctCount++;
+                    spokenWords.splice(spokenWords.indexOf(word), 1);
+                    return `<span class="correct">${word}</span>`;
+                } else {
+                    return `<span class="incorrect">${word}</span>`;
+                }
+            }).join(' ');
+
+            let accuracy = Math.round((correctCount / targetWords.length) * 100);
+            
+            if(accuracy === 100) {
+                scoreDisplay.innerHTML = `<span style="color:#27ae60;">🌟 完美！正確率：100% 🌟</span>`;
+            } else if (accuracy >= 60) {
+                scoreDisplay.innerHTML = `<span style="color:#f39c12;">👍 不錯喔！正確率：${accuracy}%</span>`;
+            } else {
+                scoreDisplay.innerHTML = `<span style="color:#e74c3c;">💪 再加油！正確率：${accuracy}%</span>`;
+            }
+
+            resultHtml += analyzedSentence;
+            analysisText.innerHTML = resultHtml;
+
+            navButtons.classList.remove('hidden');
+            if (accuracy < 100) {
+                retryBtn.classList.remove('hidden');
+            } else {
+                retryBtn.classList.add('hidden');
+            }
+
+            if (currentIndex === currentQuestions.length - 1) {
+                nextBtn.textContent = '🎉 完成測驗';
+                nextBtn.style.backgroundColor = '#27ae60';
+            } else {
+                nextBtn.textContent = '➡️ 下一題';
+                nextBtn.style.backgroundColor = '#8e44ad';
+            }
+
+            speakBtn.textContent = '🎤 重新念一次';
+            speakBtn.style.backgroundColor = '#27ae60';
+            speakBtn.disabled = false;
+        }
+
+        function retryQuestion() {
+            document.getElementById('feedbackArea').classList.add('hidden');
+            document.getElementById('navigationButtons').classList.add('hidden');
+            document.getElementById('speakBtn').textContent = '🎤 開始念';
+        }
+
+        function nextQuestion() {
+            if (currentIndex < currentQuestions.length - 1) {
+                currentIndex++;
+                showQuestion();
+            } else {
+                document.getElementById('questionContainer').classList.add('hidden');
+                document.getElementById('finishScreen').classList.remove('hidden');
+            }
+        }
+
+        function resetApp() {
+            document.getElementById('finishScreen').classList.add('hidden');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    </script>
+</body>
+</html>
